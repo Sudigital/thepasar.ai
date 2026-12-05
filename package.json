@@ -58,7 +58,7 @@
     "test:scripts": "node --test scripts/*.test.mjs"
   },
   "devDependencies": {
-    "oxfmt": "^0.79.0"
+    "oxfmt": "^0.81.0"
   },
   "engines": {
     "node": ">=20"
