@@ -1,0 +1,7 @@
+# omp project settings.
+#
+# The portable skills live in .omp/skills (one level of <name>/SKILL.md).
+# No symlink and no second copy.
+skills:
+  customDirectories:
+    - ./.omp/skills

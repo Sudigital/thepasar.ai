@@ -1,0 +1,14 @@
+[package]
+name = "desk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Observe -> decide loop for the Thepasar agent."
+
+[dependencies]
+anyhow.workspace = true
+cg = { path = "../cg" }
+evidence = { path = "../evidence" }
+policy = { path = "../policy" }
+serde.workspace = true
+serde_json.workspace = true

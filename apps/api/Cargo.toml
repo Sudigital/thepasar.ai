@@ -1,0 +1,34 @@
+[package]
+name = "api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Axum API for the Thepasar agent (Neon Postgres + Privy auth)."
+
+[lib]
+name = "api"
+path = "src/lib.rs"
+
+[[bin]]
+name = "thepasar-api"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+brief = { path = "../../crates/brief" }
+cg = { path = "../../crates/cg" }
+desk = { path = "../../crates/desk" }
+dotenvy = "0.15"
+futures = "0.3"
+jsonwebtoken.workspace = true
+policy = { path = "../../crates/policy" }
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+store = { path = "../../crates/store" }
+tokio.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

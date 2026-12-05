@@ -1,0 +1,10 @@
+[package]
+name = "xtask"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Developer tasks for the Long Tail Desk demo."
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
