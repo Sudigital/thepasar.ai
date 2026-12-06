@@ -174,7 +174,9 @@ impl Store {
         Ok(rows)
     }
 
-    /// Decisions created on one calendar day (UTC), newest first.
+    /// Decisions created on one calendar day (UTC), newest first. The bounds
+    /// are pinned to UTC so the day does not depend on the session timezone,
+    /// and the column stays bare so the (user_id, created_at) index is usable.
     pub async fn decisions_on(
         &self,
         user_id: &str,
@@ -187,8 +189,8 @@ impl Store {
                     created_at::text AS created_at
              FROM decisions
              WHERE user_id = $1
-               AND created_at >= $2::date
-               AND created_at < $2::date + interval '1 day'
+               AND created_at >= ($2::date AT TIME ZONE 'UTC')
+               AND created_at < ($2::date AT TIME ZONE 'UTC') + interval '1 day'
              ORDER BY created_at DESC LIMIT $3",
         )
         .bind(user_id)
