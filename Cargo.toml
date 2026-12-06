@@ -7,6 +7,7 @@ members = [
   "crates/desk",
   "crates/store",
   "crates/brief",
+  "crates/chain",
   "apps/api",
   "programs/thepasar",
   "xtask",

@@ -34,13 +34,13 @@ Run it with one line (drop the last `&& anchor test` until the program is
 deployed):
 
 ```bash
-cargo fmt --check && cargo clippy --workspace -- -D warnings && cargo test --workspace && bun run --cwd apps/web build && anchor test --skip-build --skip-deploy
+cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && bun run --cwd apps/web build
 ```
 
 A task branch is ready to open a pull request only when every item holds:
 
 - every ticket `## Plan` step is ticked and `## Verify` passes;
-- `bun run gate` is green (and `gate:full` once the program is deployed);
+- `bun run gate` is green; `bun run gate:full` additionally builds the SBF binary;
 - `code-review-and-quality` returns **Approve** with no Required findings;
 - a risk-lane change has the human second pair of eyes.
 

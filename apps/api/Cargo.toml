@@ -18,9 +18,10 @@ anyhow.workspace = true
 axum.workspace = true
 brief = { path = "../../crates/brief" }
 cg = { path = "../../crates/cg" }
+chain = { path = "../../crates/chain" }
+chrono.workspace = true
 desk = { path = "../../crates/desk" }
 dotenvy = "0.15"
-futures = "0.3"
 jsonwebtoken.workspace = true
 policy = { path = "../../crates/policy" }
 reqwest.workspace = true
@@ -32,3 +33,4 @@ tokio.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+uuid.workspace = true

@@ -4,11 +4,14 @@ import { isAddress } from "@solana/kit";
 import {
   Activity,
   Database,
+  ExternalLink,
   LogIn,
   LogOut,
+  Plus,
   RefreshCw,
   Search,
   ShieldCheck,
+  Trash2,
   TriangleAlert,
   UserRound,
   Wallet,
@@ -42,9 +45,15 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import {
+  addWatch,
+  explorerUrl,
   getBrief,
   listDecisions,
+  listWatch,
+  removeWatch,
   runDesk,
+  sha256Hex,
+  type Authority,
   type Decision,
   type RunResult,
   type StoredDecision,
@@ -64,6 +73,17 @@ function actionVariant(action: Decision["action"]) {
   return "destructive" as const;
 }
 
+function authorityLabel(authority: Authority): string {
+  if (authority === "revoked") return "revoked";
+  if (authority === "unknown") return "unknown";
+  return "live";
+}
+
+function honeypotLabel(value: boolean | null): string {
+  if (value === null) return "unknown";
+  return value ? "flagged" : "clear";
+}
+
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex flex-col gap-1 rounded-lg border bg-muted/40 px-3 py-2">
@@ -81,6 +101,9 @@ export default function App() {
   const [result, setResult] = useState<RunResult | null>(null);
   const [decisions, setDecisions] = useState<StoredDecision[]>([]);
   const [brief, setBrief] = useState("");
+  const [watchlist, setWatchlist] = useState<string[]>([]);
+  const [verification, setVerification] = useState<Record<string, boolean>>({});
+  const [runVerified, setRunVerified] = useState<boolean | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [booting, setBooting] = useState(true);
@@ -91,12 +114,15 @@ export default function App() {
     try {
       const token = await getAccessToken();
       if (!token) return;
-      const [nextDecisions, nextBrief] = await Promise.all([
+      const [nextDecisions, nextBrief, nextWatchlist] = await Promise.all([
         listDecisions(token),
         getBrief(today, token),
+        listWatch(token),
       ]);
       setDecisions(nextDecisions);
       setBrief(nextBrief);
+      setWatchlist(nextWatchlist);
+      setError("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load the desk");
     } finally {
@@ -124,12 +150,40 @@ export default function App() {
       }
       const next = await runDesk(address.trim(), token);
       setResult(next);
+      setRunVerified(
+        (await sha256Hex(next.evidence_json)) === next.decision.evidence_hash,
+      );
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "The desk run failed");
     } finally {
       setLoading(false);
     }
+  }
+
+  async function addCurrentToWatchlist() {
+    try {
+      const token = await getAccessToken();
+      if (!token) return;
+      setWatchlist(await addWatch(address.trim(), token));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not add the token");
+    }
+  }
+
+  async function removeFromWatchlist(target: string) {
+    try {
+      const token = await getAccessToken();
+      if (!token) return;
+      setWatchlist(await removeWatch(target, token));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not remove the token");
+    }
+  }
+
+  async function verify(d: StoredDecision) {
+    const ok = (await sha256Hex(d.evidence_json)) === d.evidence_hash;
+    setVerification((current) => ({ ...current, [d.id]: ok }));
   }
 
   const header = (
@@ -143,9 +197,9 @@ export default function App() {
           Grounded trading agent for Solana&apos;s long tail.
         </h1>
         <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">
-          Coingecko data in, a deterministic policy decides, the Anchor program
-          records the hash. The model writes the rationale; it cannot invent a
-          price.
+          Coingecko data in, a deterministic policy decides, the desk signs the
+          record to the Anchor program on devnet. The rationale restates the
+          evidence; it never invents a price.
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -252,6 +306,53 @@ export default function App() {
         </CardContent>
       </Card>
 
+      <Card>
+        <CardHeader>
+          <CardTitle>Watchlist</CardTitle>
+          <CardDescription>
+            Tokens worth a desk run. Rows are scoped to your DID.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-2">
+          {watchlist.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Nothing watched yet.</p>
+          ) : (
+            watchlist.map((token) => (
+              <div key={token} className="flex items-center gap-2">
+                <code className="min-w-0 flex-1 truncate font-mono text-xs">
+                  {token}
+                </code>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setAddress(token)}
+                >
+                  Use
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label={`Remove ${token}`}
+                  onClick={() => void removeFromWatchlist(token)}
+                >
+                  <Trash2 />
+                </Button>
+              </div>
+            ))
+          )}
+          <Button
+            variant="outline"
+            size="sm"
+            className="w-fit"
+            disabled={!validAddress}
+            onClick={() => void addCurrentToWatchlist()}
+          >
+            <Plus data-icon="inline-start" />
+            Watch the address in the field
+          </Button>
+        </CardContent>
+      </Card>
+
       {loading && !result && (
         <Card>
           <CardHeader>
@@ -306,20 +407,31 @@ export default function App() {
               />
               <Stat
                 label="Top-10 holders"
-                value={`${result.evidence.top10_holder_pct.toFixed(1)}%`}
+                value={
+                  result.evidence.top10_holder_pct === null
+                    ? "unknown"
+                    : `${result.evidence.top10_holder_pct.toFixed(1)}%`
+                }
               />
-              <Stat label="Holders" value={result.evidence.holders.toLocaleString()} />
+              <Stat
+                label="Holders"
+                value={
+                  result.evidence.holders === null
+                    ? "unknown"
+                    : result.evidence.holders.toLocaleString()
+                }
+              />
               <Stat
                 label="Mint authority"
-                value={result.evidence.mint_authority ? "live" : "revoked"}
+                value={authorityLabel(result.evidence.mint_authority)}
               />
               <Stat
                 label="Freeze authority"
-                value={result.evidence.freeze_authority ? "live" : "revoked"}
+                value={authorityLabel(result.evidence.freeze_authority)}
               />
               <Stat
                 label="Honeypot"
-                value={result.evidence.is_honeypot ? "flagged" : "clear"}
+                value={honeypotLabel(result.evidence.is_honeypot)}
               />
               <Stat label="GT score" value={result.evidence.gt_score.toFixed(0)} />
             </div>
@@ -342,15 +454,26 @@ export default function App() {
                 </p>
               </div>
               <div className="flex flex-col gap-2 rounded-lg border bg-muted/30 p-4">
-                <h3 className="text-sm font-semibold">Evidence hash</h3>
+                <h3 className="text-sm font-semibold">On-chain record</h3>
                 <code className="break-all font-mono text-xs text-primary">
                   {result.decision.evidence_hash}
                 </code>
                 <p className="text-xs leading-relaxed text-muted-foreground">
-                  Recomputed from the stored evidence; the on-chain{" "}
-                  <code className="font-mono">DecisionRecord</code> holds the same
-                  32 bytes.
+                  {runVerified === null
+                    ? "Hashing the stored evidence…"
+                    : runVerified
+                      ? "The stored evidence hashes to this value."
+                      : "The stored evidence does not hash to this value."}
                 </p>
+                <a
+                  className="inline-flex items-center gap-1 text-xs font-medium text-primary underline-offset-4 hover:underline"
+                  href={result.explorer_url}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  <ExternalLink className="size-3" />
+                  devnet transaction {result.tx_signature.slice(0, 8)}…
+                </a>
               </div>
             </div>
           </CardContent>
@@ -391,6 +514,8 @@ export default function App() {
                   <TableHead>Action</TableHead>
                   <TableHead className="text-right">Size</TableHead>
                   <TableHead>Evidence</TableHead>
+                  <TableHead>Tx</TableHead>
+                  <TableHead>Verify</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -410,6 +535,34 @@ export default function App() {
                     </TableCell>
                     <TableCell className="font-mono text-xs text-muted-foreground">
                       {d.evidence_hash.slice(0, 12)}…
+                    </TableCell>
+                    <TableCell className="text-xs">
+                      {d.tx_signature ? (
+                        <a
+                          className="inline-flex items-center gap-1 text-primary underline-offset-4 hover:underline"
+                          href={explorerUrl(d.tx_signature)}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          <ExternalLink className="size-3" />
+                          {d.tx_signature.slice(0, 8)}…
+                        </a>
+                      ) : (
+                        "—"
+                      )}
+                    </TableCell>
+                    <TableCell className="text-xs">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => void verify(d)}
+                      >
+                        {verification[d.id] === undefined
+                          ? "Check"
+                          : verification[d.id]
+                            ? "✓"
+                            : "✗"}
+                      </Button>
                     </TableCell>
                   </TableRow>
                 ))}

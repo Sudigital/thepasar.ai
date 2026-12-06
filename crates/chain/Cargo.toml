@@ -1,0 +1,18 @@
+[package]
+name = "chain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Thepasar devnet recorder: signs record_decision on the Anchor program."
+
+[dependencies]
+anyhow.workspace = true
+hex.workspace = true
+policy = { path = "../policy" }
+serde_json.workspace = true
+sha2.workspace = true
+tracing.workspace = true
+solana-client = "3"
+solana-commitment-config = "3"
+solana-sdk = "3"
+tokio.workspace = true

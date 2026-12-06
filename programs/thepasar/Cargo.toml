@@ -6,7 +6,6 @@ description = "Anchor program: desk config, positions, and hash-linked decision 
 
 [lib]
 crate-type = ["cdylib"]
-test = false
 name = "thepasar"
 
 [features]
@@ -28,3 +27,6 @@ unexpected_cfgs = { level = "allow", check-cfg = [
 
 [lints.cargo]
 unused_dependencies = "allow"
+
+[dev-dependencies]
+borsh = "1"

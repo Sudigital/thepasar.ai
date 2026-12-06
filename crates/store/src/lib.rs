@@ -28,12 +28,37 @@ CREATE TABLE IF NOT EXISTS decisions (
     confidence DOUBLE PRECISION NOT NULL,
     reasons JSONB NOT NULL,
     evidence_hash TEXT NOT NULL,
-    evidence_json JSONB NOT NULL,
+    evidence_json TEXT NOT NULL,
     rationale TEXT NOT NULL,
+    tx_signature TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS decisions_user_created
     ON decisions (user_id, created_at DESC);
+
+-- Existing installs: the canonical document is bytes, not jsonb (jsonb
+-- reorders keys, so a stored row would never hash back to evidence_hash).
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND table_name = 'decisions'
+          AND column_name = 'evidence_json'
+          AND data_type = 'jsonb'
+    ) THEN
+        ALTER TABLE decisions ALTER COLUMN evidence_json TYPE TEXT;
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND table_name = 'decisions'
+          AND column_name = 'tx_signature'
+    ) THEN
+        ALTER TABLE decisions ADD COLUMN tx_signature TEXT;
+    END IF;
+END
+$$;
 "#;
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
@@ -48,6 +73,7 @@ pub struct StoredDecision {
     pub evidence_hash: String,
     pub evidence_json: String,
     pub rationale: String,
+    pub tx_signature: Option<String>,
     pub created_at: String,
 }
 
@@ -97,25 +123,38 @@ impl Store {
         Ok(rows)
     }
 
-    pub async fn save(&self, user_id: &str, run: &Run) -> Result<String> {
+    /// Persist a decision with the exact canonical evidence bytes and the
+    /// devnet transaction that recorded it. The stored text hashes back to
+    /// `evidence_hash`; a verifier hashes these bytes, never a re-encoding.
+    pub async fn unwatch(&self, user_id: &str, address: &str) -> Result<()> {
+        sqlx::query("DELETE FROM watchlist WHERE user_id = $1 AND address = $2")
+            .bind(user_id)
+            .bind(address)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn save(&self, user_id: &str, run: &Run, tx_signature: &str) -> Result<String> {
         let id = Uuid::new_v4();
         let reasons = serde_json::to_value(&run.decision.reasons)?;
-        let evidence_json: Value = serde_json::from_str(&run.evidence.canonical_json())?;
+        let evidence_json = run.evidence.canonical_json();
         sqlx::query(
             "INSERT INTO decisions
-             (id, user_id, token, action, size_usd, confidence, reasons, evidence_hash, evidence_json, rationale)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+             (id, user_id, token, action, size_usd, confidence, reasons, evidence_hash, evidence_json, rationale, tx_signature)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
         )
         .bind(id)
         .bind(user_id)
         .bind(&run.decision.token)
-        .bind(format!("{:?}", run.decision.action).to_uppercase())
+        .bind(run.decision.action.to_string())
         .bind(run.decision.size_usd)
         .bind(run.decision.confidence)
         .bind(reasons)
         .bind(&run.decision.evidence_hash)
         .bind(evidence_json)
         .bind(&run.rationale)
+        .bind(tx_signature)
         .execute(&self.pool)
         .await?;
         Ok(id.to_string())
@@ -124,7 +163,7 @@ impl Store {
     pub async fn decisions(&self, user_id: &str, limit: usize) -> Result<Vec<StoredDecision>> {
         let rows = sqlx::query_as::<_, StoredDecision>(
             "SELECT id::text, user_id, token, action, size_usd, confidence, reasons,
-                    evidence_hash, evidence_json::text AS evidence_json, rationale,
+                    evidence_hash, evidence_json, rationale, tx_signature,
                     created_at::text AS created_at
              FROM decisions WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2",
         )
@@ -138,7 +177,7 @@ impl Store {
     pub async fn decision(&self, user_id: &str, id: &str) -> Result<Option<StoredDecision>> {
         let row = sqlx::query_as::<_, StoredDecision>(
             "SELECT id::text, user_id, token, action, size_usd, confidence, reasons,
-                    evidence_hash, evidence_json::text AS evidence_json, rationale,
+                    evidence_hash, evidence_json, rationale, tx_signature,
                     created_at::text AS created_at
              FROM decisions WHERE user_id = $1 AND id = $2::uuid",
         )
@@ -153,69 +192,86 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use evidence::Evidence;
+    use evidence::{Authority, Evidence};
     use policy::{Action, Decision};
+    use sha2::{Digest, Sha256};
 
     fn run() -> Run {
+        let evidence = Evidence {
+            token: "Token111".into(),
+            symbol: "LONG".into(),
+            name: "Long Tail".into(),
+            price_usd: 0.00000172,
+            liquidity_usd: 250_000.0,
+            volume_24h_usd: 90_000.0,
+            price_change_24h_pct: 4.0,
+            top10_holder_pct: Some(32.0),
+            holders: Some(12_000),
+            mint_authority: Authority::Revoked,
+            freeze_authority: Authority::Revoked,
+            is_honeypot: Some(false),
+            gt_score: 72.0,
+            news: vec![],
+            fetched_at: "2026-12-05T11:00:00Z".into(),
+        };
+        let decision = Decision {
+            token: "Token111".into(),
+            action: Action::Buy,
+            size_usd: 200.0,
+            confidence: 0.72,
+            reasons: vec!["clears every block".into()],
+            evidence_hash: evidence.hash(),
+        };
         Run {
-            evidence: Evidence {
-                token: "Token111".into(),
-                symbol: "LONG".into(),
-                name: "Long Tail".into(),
-                price_usd: 0.00000172,
-                liquidity_usd: 250_000.0,
-                volume_24h_usd: 90_000.0,
-                price_change_24h_pct: 4.0,
-                top10_holder_pct: 32.0,
-                holders: 12_000,
-                mint_authority: None,
-                freeze_authority: None,
-                is_honeypot: false,
-                gt_score: 72.0,
-                news: vec![],
-                fetched_at: "2026-12-05T11:00:00Z".into(),
-            },
-            decision: Decision {
-                token: "Token111".into(),
-                action: Action::Buy,
-                size_usd: 200.0,
-                confidence: 0.72,
-                reasons: vec!["clears every block".into()],
-                evidence_hash: "abc".into(),
-            },
+            evidence,
+            decision,
             rationale: "because the numbers say so".into(),
         }
     }
 
-    async fn store() -> Option<Store> {
-        let url = std::env::var("DATABASE_URL").ok()?;
-        Some(Store::connect(&url).await.expect("connect to Neon"))
+    async fn store() -> Store {
+        let url = std::env::var("DATABASE_URL")
+            .expect("DATABASE_URL is required for the ignored store tests");
+        Store::connect(&url).await.expect("connect to Neon")
     }
 
     #[tokio::test]
+    #[ignore = "requires DATABASE_URL (Neon)"]
     async fn round_trips_a_decision() {
-        let Some(store) = store().await else {
-            eprintln!("DATABASE_URL not set; skipping Neon integration test");
-            return;
-        };
+        let store = store().await;
         let user = format!("did:privy:test-{}", Uuid::new_v4());
-        let id = store.save(&user, &run()).await.unwrap();
+        let id = store.save(&user, &run(), "5sig").await.unwrap();
         let got = store.decision(&user, &id).await.unwrap().unwrap();
         assert_eq!(got.token, "Token111");
         assert_eq!(got.action, "BUY");
         assert_eq!(got.reasons, serde_json::json!(["clears every block"]));
+        assert_eq!(got.tx_signature.as_deref(), Some("5sig"));
         assert_eq!(store.decisions(&user, 10).await.unwrap().len(), 1);
     }
 
+    /// The product claim: hash the stored bytes, get the recorded hash.
     #[tokio::test]
-    async fn watchlist_is_idempotent() {
-        let Some(store) = store().await else {
-            eprintln!("DATABASE_URL not set; skipping Neon integration test");
-            return;
-        };
+    #[ignore = "requires DATABASE_URL (Neon)"]
+    async fn stored_evidence_hashes_back_to_the_record() {
+        let store = store().await;
+        let user = format!("did:privy:test-{}", Uuid::new_v4());
+        let saved = run();
+        let id = store.save(&user, &saved, "5sig").await.unwrap();
+        let got = store.decision(&user, &id).await.unwrap().unwrap();
+        let recomputed = hex::encode(Sha256::digest(got.evidence_json.as_bytes()));
+        assert_eq!(recomputed, got.evidence_hash);
+        assert_eq!(recomputed, saved.evidence.hash());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL (Neon)"]
+    async fn watchlist_is_idempotent_and_removable() {
+        let store = store().await;
         let user = format!("did:privy:test-{}", Uuid::new_v4());
         store.add_watch(&user, "Token111").await.unwrap();
         store.add_watch(&user, "Token111").await.unwrap();
         assert_eq!(store.watchlist(&user).await.unwrap(), vec!["Token111"]);
+        store.unwatch(&user, "Token111").await.unwrap();
+        assert!(store.watchlist(&user).await.unwrap().is_empty());
     }
 }

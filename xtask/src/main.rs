@@ -21,10 +21,10 @@ enum Command {
 fn main() -> Result<()> {
     match Cli::parse().command {
         Command::Seed { address } => println!(
-            "curl -s -X POST http://localhost:3100/watchlist -H 'content-type: application/json' -d '{{\"address\":\"{address}\"}}' | jq"
+            "curl -s -X POST http://localhost:3100/watchlist -H \"authorization: Bearer $PRIVY_TOKEN\" -H 'content-type: application/json' -d '{{\"address\":\"{address}\"}}' | jq"
         ),
         Command::Demo { address } => println!(
-            "curl -s -X POST http://localhost:3100/run -H 'content-type: application/json' -d '{{\"address\":\"{address}\"}}' | jq"
+            "curl -s -X POST http://localhost:3100/run -H \"authorization: Bearer $PRIVY_TOKEN\" -H 'content-type: application/json' -d '{{\"address\":\"{address}\"}}' | jq"
         ),
         Command::Health => println!("curl -s http://localhost:3100/health | jq"),
     }

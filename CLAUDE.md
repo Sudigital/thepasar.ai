@@ -203,9 +203,9 @@ and `docs/agents/tracker.md` is the interface.
 
 - Base `<BASE_BRANCH>`; title `type(<TICKET_PREFIX>-<n>): description`.
 - The body carries `## Risk`, `## Standards`, and `## Spec`.
-- **Full gate — one line:** `cargo fmt --check && cargo clippy --workspace -- -D warnings && cargo test --workspace && bun run --cwd apps/web build && anchor test --skip-build --skip-deploy` — drop the last `&& anchor test --skip-build --skip-deploy` until the program is deployed. A branch is ready to open a pull request only when all hold:
+- **Full gate — one line:** `cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && bun run --cwd apps/web build` (program unit tests run inside the workspace). A branch is ready to open a pull request only when all hold:
   1. every ticket `## Plan` step is ticked and `## Verify` passes;
-  2. the one-line command is green (with `&& anchor test --skip-build --skip-deploy` once deployed);
+  2. the one-line command is green;
   3. `code-review-and-quality` returns **Approve** with no Required findings;
   4. a risk-lane change has the human review `docs/agents/review.md` names.
      A branch that fails any item is not "ready to open a PR": it stays in Build

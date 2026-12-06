@@ -1,6 +1,6 @@
 //! The desk loop: observe the token, let the policy decide, write the
 //! rationale. The rationale is the only free-text step, and it may only
-//! restate fields already present in `Evidence`.
+//! restate fields already present in `Evidence`. No model is called.
 
 use anyhow::Result;
 use evidence::Evidence;
@@ -10,21 +10,29 @@ pub trait Rationale: Send + Sync {
     fn write(&self, evidence: &Evidence, decision: &Decision) -> String;
 }
 
-/// Deterministic rationale used when no model key is configured.
+/// Deterministic rationale: the only implementation, and it only restates
+/// fields already present in `Evidence`.
 pub struct TemplateRationale;
 
 impl Rationale for TemplateRationale {
     fn write(&self, e: &Evidence, d: &Decision) -> String {
+        let concentration = e
+            .top10_holder_pct
+            .map(|pct| format!("{pct:.1}%"))
+            .unwrap_or_else(|| "unknown".into());
+        let holders = e
+            .holders
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| "unknown".into());
         format!(
             "{} ({}) trades at ${:.8}. Liquidity is ${:.0} across the top pools, 24h volume ${:.0}, \
-             top-10 holders {:.1}%. Policy says {:?} with ${:.0} at {:.0}% confidence. \
+             top-10 holders {concentration}, holders {holders}. Policy says {} with ${:.0} at {:.0}% confidence. \
              Evidence hash {}.",
             e.name,
             e.symbol,
             e.price_usd,
             e.liquidity_usd,
             e.volume_24h_usd,
-            e.top10_holder_pct,
             d.action,
             d.size_usd,
             d.confidence * 100.0,
@@ -74,11 +82,11 @@ mod tests {
             liquidity_usd: 250_000.0,
             volume_24h_usd: 90_000.0,
             price_change_24h_pct: 4.0,
-            top10_holder_pct: 32.0,
-            holders: 12_000,
-            mint_authority: None,
-            freeze_authority: None,
-            is_honeypot: false,
+            top10_holder_pct: Some(32.0),
+            holders: Some(12_000),
+            mint_authority: evidence::Authority::Revoked,
+            freeze_authority: evidence::Authority::Revoked,
+            is_honeypot: Some(false),
             gt_score: 72.0,
             news: vec![NewsItem {
                 title: "Long Tail ships".into(),

@@ -1,6 +1,7 @@
-# Thepasar API — long-running Rust binary (axum + tokio + SQLite).
-# Deploy as a Cloudflare Container, Fly.io, or Railway app. Workers cannot run
-# this image; Workers need `workers-rs` + D1.
+# Thepasar API — long-running Rust binary (axum + tokio + Neon Postgres) that
+# also signs devnet transactions. Deploy as a Cloudflare Container, Fly.io, or
+# Railway app. Workers cannot run this image; Workers need `workers-rs`, a
+# Postgres HTTP driver, and a keypair service.
 FROM rust:1.100-slim AS builder
 WORKDIR /app
 RUN apt-get update \

@@ -15,7 +15,4 @@ thepasar = "EPtn4zYW9rHuWspbnoE3pPFeLADL1V3YNmD23nBU8DyM"
 cluster = "devnet"
 wallet = "~/.config/solana/sudigital-dev.json"
 
-[scripts]
-test = "cargo test --offline"
-
 [hooks]

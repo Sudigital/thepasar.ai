@@ -4,9 +4,9 @@
 //! top holders, pools, and news. The client is intentionally thin; the
 //! evidence composition lives in `build_evidence`, which is pure and tested.
 
-use anyhow::Result;
+use anyhow::{anyhow, bail, Result};
 use chrono::Utc;
-use evidence::{Evidence, NewsItem};
+use evidence::{Authority, Evidence, NewsItem};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::Value;
@@ -210,6 +210,7 @@ impl Client {
 
     /// Fetch and compose one grounded evidence snapshot.
     pub async fn evidence(&self, address: &str) -> Result<Evidence> {
+        validate_token_address(address)?;
         let info = self.token_info(address).await?;
         let pools = self.pools(address).await?;
         let holders = self
@@ -245,20 +246,46 @@ fn parse_f64(s: &str) -> f64 {
     s.parse::<f64>().unwrap_or(0.0)
 }
 
-fn authority(s: &str) -> Option<String> {
+fn parse_number(s: &str) -> Option<f64> {
+    let value: f64 = s.trim().parse().ok()?;
+    value.is_finite().then_some(value)
+}
+
+/// `"no"` is an explicit revocation; `"unknown"` and an empty field are not.
+fn authority(s: &str) -> Authority {
     let s = s.trim();
-    if s.is_empty() || s.eq_ignore_ascii_case("no") || s.eq_ignore_ascii_case("null") {
-        None
+    if s.is_empty() || s.eq_ignore_ascii_case("unknown") {
+        Authority::Unknown
+    } else if s.eq_ignore_ascii_case("no")
+        || s.eq_ignore_ascii_case("null")
+        || s.eq_ignore_ascii_case("none")
+    {
+        Authority::Revoked
     } else {
-        Some(s.to_string())
+        Authority::Live(s.to_string())
     }
 }
 
-fn honeypot(v: &Value) -> bool {
-    v.as_bool().unwrap_or(false)
-        || v.as_str()
-            .map(|s| s.eq_ignore_ascii_case("true"))
-            .unwrap_or(false)
+/// Only an explicit boolean answer is a classification; `"unknown"` is `None`.
+fn honeypot(v: &Value) -> Option<bool> {
+    match v {
+        Value::Bool(flag) => Some(*flag),
+        Value::String(s) if s.eq_ignore_ascii_case("true") => Some(true),
+        Value::String(s) if s.eq_ignore_ascii_case("false") => Some(false),
+        _ => None,
+    }
+}
+
+/// A Solana address is base58 of exactly 32 bytes. The address is a URL path
+/// segment upstream, so it is validated before any request is built.
+pub fn validate_token_address(address: &str) -> Result<()> {
+    let raw = bs58::decode(address)
+        .into_vec()
+        .map_err(|_| anyhow!("token address is not base58"))?;
+    if raw.len() != 32 {
+        bail!("token address must decode to 32 bytes, got {}", raw.len());
+    }
+    Ok(())
 }
 
 fn pool_change_24h(p: &Pool) -> f64 {
@@ -298,10 +325,16 @@ pub fn build_evidence(
     let top10_holder_pct = info
         .holders
         .as_ref()
-        .map(|h| parse_f64(&h.distribution_percentage.top_10))
+        .and_then(|h| parse_number(&h.distribution_percentage.top_10))
         .filter(|v| *v > 0.0)
-        .unwrap_or_else(|| holders.iter().map(|h| parse_f64(&h.percentage)).sum());
-    let holders_count = info.holders.as_ref().map(|h| h.count).unwrap_or(0);
+        .or_else(|| {
+            let sum: f64 = holders
+                .iter()
+                .filter_map(|h| parse_number(&h.percentage))
+                .sum();
+            (sum > 0.0).then_some(sum)
+        });
+    let holders_count = info.holders.as_ref().map(|h| h.count);
 
     Evidence {
         token: info.address.clone(),
@@ -372,13 +405,19 @@ mod tests {
         .unwrap()
     }
 
+    fn evidence() -> Evidence {
+        build_evidence(&info(), &pools(), &holders(), &news(), "now".into())
+    }
+
     #[test]
     fn composes_only_the_top_three_pools() {
-        let e = build_evidence(&info(), &pools(), &holders(), &news(), "now".into());
+        let e = evidence();
         assert_eq!(e.liquidity_usd, 175_000.0);
         assert_eq!(e.volume_24h_usd, 7_000.0);
         assert!((e.price_change_24h_pct - 2.5).abs() < 1e-9);
         assert!((e.price_usd - 0.000001728).abs() < 1e-15);
+        assert_eq!(e.top10_holder_pct, Some(40.779));
+        assert_eq!(e.holders, Some(1_015_142));
     }
 
     #[test]
@@ -388,9 +427,27 @@ mod tests {
         i.freeze_authority = "no".into();
         i.is_honeypot = serde_json::json!(true);
         let e = build_evidence(&i, &pools(), &holders(), &news(), "now".into());
-        assert!(e.mint_authority.is_some());
-        assert!(e.freeze_authority.is_none());
-        assert!(e.is_honeypot);
+        assert_eq!(e.mint_authority, Authority::Live("Auth111".into()));
+        assert_eq!(e.freeze_authority, Authority::Revoked);
+        assert_eq!(e.is_honeypot, Some(true));
+    }
+
+    #[test]
+    fn unknown_honeypot_is_not_a_clear_verdict() {
+        assert_eq!(honeypot(&serde_json::json!("unknown")), None);
+        assert_eq!(honeypot(&serde_json::json!(null)), None);
+        assert_eq!(honeypot(&serde_json::json!("TRUE")), Some(true));
+        assert_eq!(honeypot(&serde_json::json!(false)), Some(false));
+        assert_eq!(evidence().is_honeypot, None);
+    }
+
+    #[test]
+    fn unknown_authority_is_not_a_revocation() {
+        assert_eq!(authority(""), Authority::Unknown);
+        assert_eq!(authority("unknown"), Authority::Unknown);
+        assert_eq!(authority("  no "), Authority::Revoked);
+        assert_eq!(authority("null"), Authority::Revoked);
+        assert_eq!(authority("Freeze111"), Authority::Live("Freeze111".into()));
     }
 
     #[test]
@@ -398,14 +455,34 @@ mod tests {
         let mut i = info();
         i.holders = None;
         let e = build_evidence(&i, &pools(), &holders(), &news(), "now".into());
-        assert!((e.top10_holder_pct - 19.6).abs() < 1e-9);
-        assert_eq!(e.holders, 0);
+        assert_eq!(e.top10_holder_pct, Some(19.6));
+        assert_eq!(e.holders, None);
+    }
+
+    #[test]
+    fn missing_holder_data_stays_missing() {
+        let mut i = info();
+        i.holders = None;
+        let e = build_evidence(&i, &pools(), &[], &news(), "now".into());
+        assert_eq!(e.top10_holder_pct, None);
     }
 
     #[test]
     fn evidence_hash_is_stable() {
-        let a = build_evidence(&info(), &pools(), &holders(), &news(), "now".into());
-        let b = build_evidence(&info(), &pools(), &holders(), &news(), "now".into());
-        assert_eq!(a.hash(), b.hash());
+        assert_eq!(evidence().hash(), evidence().hash());
+    }
+
+    #[test]
+    fn validates_base58_32_byte_addresses() {
+        validate_token_address("DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263").unwrap();
+        // "So11111111111111111111111111111111111111112" is 32 bytes.
+        validate_token_address("So11111111111111111111111111111111111111112").unwrap();
+        assert!(validate_token_address("").is_err());
+        assert!(validate_token_address("0OIl").is_err());
+        assert!(validate_token_address("1111111111111111111111111111111").is_err()); // 31 bytes
+        assert!(validate_token_address("111111111111111111111111111111111").is_err()); // 33 bytes
+        assert!(
+            validate_token_address("DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263/info").is_err()
+        );
     }
 }

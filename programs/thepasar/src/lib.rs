@@ -11,6 +11,13 @@ use anchor_lang::prelude::*;
 
 declare_id!("EPtn4zYW9rHuWspbnoE3pPFeLADL1V3YNmD23nBU8DyM");
 
+/// Action codes shared with the client (`crates/chain`).
+const ACTION_BUY: u8 = 0;
+
+const DESK_SPACE: usize = 8 + 32 + 4 + 64 + 1;
+const RECORD_SPACE: usize = 8 + 32 + 8 + 1 + 8 + 32 + 32 + 8;
+const POSITION_SPACE: usize = 8 + 32 + 32 + 8 + 8 + 8 + 1 + 8 + 32 + 8 + 1 + 8;
+
 #[program]
 pub mod thepasar {
     use super::*;
@@ -47,8 +54,9 @@ pub mod thepasar {
         nonce: u64,
         size_usd: u64,
         entry_price: u64,
-        evidence_hash: [u8; 32],
     ) -> Result<()> {
+        let record = &ctx.accounts.decision_record;
+        require!(record.action == ACTION_BUY, DeskError::NotABuyDecision);
         let position = &mut ctx.accounts.position;
         position.desk = ctx.accounts.desk.key();
         position.token = ctx.accounts.token.key();
@@ -56,7 +64,7 @@ pub mod thepasar {
         position.size_usd = size_usd;
         position.entry_price = entry_price;
         position.exit_price = None;
-        position.evidence_hash = evidence_hash;
+        position.evidence_hash = record.evidence_hash;
         position.opened_at = Clock::get()?.unix_timestamp;
         position.closed_at = None;
         Ok(())
@@ -107,7 +115,7 @@ pub struct InitDesk<'info> {
     #[account(
         init,
         payer = authority,
-        space = 8 + 32 + 4 + 64 + 1,
+        space = DESK_SPACE,
         seeds = [b"desk", authority.key().as_ref()],
         bump
     )]
@@ -125,7 +133,7 @@ pub struct RecordDecision<'info> {
     #[account(
         init,
         payer = authority,
-        space = 8 + 32 + 8 + 1 + 8 + 32 + 32 + 8,
+        space = RECORD_SPACE,
         seeds = [b"decision", desk.key().as_ref(), &nonce.to_le_bytes()],
         bump
     )]
@@ -140,12 +148,19 @@ pub struct RecordDecision<'info> {
 pub struct OpenPosition<'info> {
     #[account(seeds = [b"desk", authority.key().as_ref()], bump = desk.bump)]
     pub desk: Account<'info, DeskConfig>,
+    /// The record this position is grounded in: same desk, same nonce.
+    #[account(
+        seeds = [b"decision", desk.key().as_ref(), &nonce.to_le_bytes()],
+        bump,
+        has_one = desk,
+    )]
+    pub decision_record: Account<'info, DecisionRecord>,
     /// CHECK: any token mint; the position only stores its key.
     pub token: UncheckedAccount<'info>,
     #[account(
         init,
         payer = authority,
-        space = 8 + 32 + 32 + 8 + 8 + 8 + 1 + 8 + 32 + 8 + 1 + 8,
+        space = POSITION_SPACE,
         seeds = [b"position", desk.key().as_ref(), token.key().as_ref(), &nonce.to_le_bytes()],
         bump
     )]
@@ -168,4 +183,60 @@ pub struct ClosePosition<'info> {
 pub enum DeskError {
     #[msg("position is already closed")]
     AlreadyClosed,
+    #[msg("a position needs a BUY decision record")]
+    NotABuyDecision,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(byte: u8) -> Pubkey {
+        Pubkey::new_from_array([byte; 32])
+    }
+
+    #[test]
+    fn desk_space_covers_the_borsh_payload() {
+        let desk = DeskConfig {
+            authority: key(7),
+            name: "x".repeat(64),
+            bump: 255,
+        };
+        assert_eq!(8 + borsh::to_vec(&desk).unwrap().len(), DESK_SPACE);
+    }
+
+    #[test]
+    fn record_space_covers_the_borsh_payload() {
+        let record = DecisionRecord {
+            desk: key(1),
+            nonce: u64::MAX,
+            action: ACTION_BUY,
+            size_usd: u64::MAX,
+            evidence_hash: [9u8; 32],
+            decision_hash: [8u8; 32],
+            created_at: i64::MIN,
+        };
+        assert_eq!(8 + borsh::to_vec(&record).unwrap().len(), RECORD_SPACE);
+    }
+
+    #[test]
+    fn position_space_covers_the_borsh_payload() {
+        let position = Position {
+            desk: key(1),
+            token: key(2),
+            nonce: u64::MAX,
+            size_usd: u64::MAX,
+            entry_price: u64::MAX,
+            exit_price: Some(u64::MAX),
+            evidence_hash: [9u8; 32],
+            opened_at: i64::MIN,
+            closed_at: Some(i64::MAX),
+        };
+        assert_eq!(8 + borsh::to_vec(&position).unwrap().len(), POSITION_SPACE);
+    }
+
+    #[test]
+    fn action_codes_match_the_client_contract() {
+        assert_eq!(ACTION_BUY, 0);
+    }
 }
