@@ -1,0 +1,13 @@
+[package]
+name = "brief"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Daily long-tail brief with citations."
+
+[dependencies]
+store = { path = "../store" }
+
+[dev-dependencies]
+serde_json.workspace = true
+

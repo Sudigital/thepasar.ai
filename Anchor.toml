@@ -1,0 +1,18 @@
+[features]
+resolution = true
+skip-lint = false
+
+[toolchain]
+anchor_version = "1.0.2"
+
+[programs.devnet]
+thepasar = "EPtn4zYW9rHuWspbnoE3pPFeLADL1V3YNmD23nBU8DyM"
+
+[programs.localnet]
+thepasar = "EPtn4zYW9rHuWspbnoE3pPFeLADL1V3YNmD23nBU8DyM"
+
+[provider]
+cluster = "devnet"
+wallet = "~/.config/solana/sudigital-dev.json"
+
+[hooks]

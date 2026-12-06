@@ -1,0 +1,13 @@
+[package]
+name = "policy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Deterministic risk policy: the agent cannot invent an action or a size."
+
+[dependencies]
+evidence = { path = "../evidence" }
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

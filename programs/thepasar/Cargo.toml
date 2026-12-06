@@ -1,0 +1,32 @@
+[package]
+name = "thepasar"
+version = "0.1.0"
+edition = "2021"
+description = "Anchor program: desk config, positions, and hash-linked decision records."
+
+[lib]
+crate-type = ["cdylib"]
+name = "thepasar"
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build"]
+
+[dependencies]
+anchor-lang = { workspace = true }
+
+[lints.rust]
+unexpected_cfgs = { level = "allow", check-cfg = [
+  'cfg(feature, values("anchor-debug", "custom-heap", "custom-panic"))',
+  'cfg(target_os, values("solana"))',
+] }
+
+[lints.cargo]
+unused_dependencies = "allow"
+
+[dev-dependencies]
+borsh = "1"

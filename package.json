@@ -1,0 +1,21 @@
+{
+  "name": "thepasar",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.4.2",
+  "scripts": {
+    "dev": "concurrently -k -n api,web -c blue,magenta \"bun run dev:api\" \"bun run dev:web\"",
+    "dev:api": "cargo run -q -p api --bin thepasar-api",
+    "dev:web": "bun run --cwd apps/web dev",
+    "build": "cargo build --workspace && bun run --cwd apps/web build",
+    "test": "cargo test --workspace",
+    "typecheck": "cargo check --workspace && bun run --cwd apps/web build",
+    "format": "cargo fmt",
+    "lint": "cargo clippy --workspace -- -D warnings",
+    "gate": "cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && bun run --cwd apps/web build",
+    "gate:full": "bun run gate && cargo build-sbf --arch v3 --manifest-path programs/thepasar/Cargo.toml --sbf-out-dir target/deploy"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0"
+  }
+}
