@@ -32,6 +32,12 @@ pub fn render(decisions: &[StoredDecision], date: &str) -> String {
             d.tx_signature.as_deref().unwrap_or("—")
         ));
     }
+    if todays.iter().any(|d| d.tx_signature.is_none()) {
+        out.push_str(
+            "\nRows without a Tx predate the on-chain recorder; their bytes were \
+             rewritten by jsonb and cannot be replayed.\n",
+        );
+    }
     out.push_str("\n## Why\n\n");
     for d in &todays {
         out.push_str(&format!("### {}\n\n", d.token));
@@ -99,5 +105,17 @@ mod tests {
         let rows = [decision("TokenToday", "2026-12-05 11:00:00+00", None)];
         let text = render(&rows, "2026-12-05");
         assert!(text.contains("`—`"));
+        assert!(text.contains("cannot be replayed"));
+    }
+
+    #[test]
+    fn recorded_rows_carry_no_legacy_warning() {
+        let rows = [decision(
+            "TokenToday",
+            "2026-12-05 11:00:00+00",
+            Some("5sig"),
+        )];
+        let text = render(&rows, "2026-12-05");
+        assert!(!text.contains("cannot be replayed"));
     }
 }

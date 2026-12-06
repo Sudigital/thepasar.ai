@@ -1437,8 +1437,6 @@ dependencies = [
  "cg",
  "evidence",
  "policy",
- "serde",
- "serde_json",
 ]
 
 [[package]]

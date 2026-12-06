@@ -174,6 +174,31 @@ impl Store {
         Ok(rows)
     }
 
+    /// Decisions created on one calendar day (UTC), newest first.
+    pub async fn decisions_on(
+        &self,
+        user_id: &str,
+        date: &str,
+        limit: usize,
+    ) -> Result<Vec<StoredDecision>> {
+        let rows = sqlx::query_as::<_, StoredDecision>(
+            "SELECT id::text, user_id, token, action, size_usd, confidence, reasons,
+                    evidence_hash, evidence_json, rationale, tx_signature,
+                    created_at::text AS created_at
+             FROM decisions
+             WHERE user_id = $1
+               AND created_at >= $2::date
+               AND created_at < $2::date + interval '1 day'
+             ORDER BY created_at DESC LIMIT $3",
+        )
+        .bind(user_id)
+        .bind(date)
+        .bind(limit as i64)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
     pub async fn decision(&self, user_id: &str, id: &str) -> Result<Option<StoredDecision>> {
         let row = sqlx::query_as::<_, StoredDecision>(
             "SELECT id::text, user_id, token, action, size_usd, confidence, reasons,
@@ -261,6 +286,24 @@ mod tests {
         let recomputed = hex::encode(Sha256::digest(got.evidence_json.as_bytes()));
         assert_eq!(recomputed, got.evidence_hash);
         assert_eq!(recomputed, saved.evidence.hash());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL (Neon)"]
+    async fn decisions_on_returns_only_that_day() {
+        let store = store().await;
+        let user = format!("did:privy:test-{}", Uuid::new_v4());
+        store.save(&user, &run(), "5sig").await.unwrap();
+        let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+        assert_eq!(
+            store.decisions_on(&user, &today, 100).await.unwrap().len(),
+            1
+        );
+        assert!(store
+            .decisions_on(&user, "2000-01-01", 100)
+            .await
+            .unwrap()
+            .is_empty());
     }
 
     #[tokio::test]

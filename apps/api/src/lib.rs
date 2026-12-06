@@ -146,12 +146,6 @@ impl RunGate {
         seen.insert(user.to_string(), now);
         true
     }
-
-    /// Give the slot back when the run never reached devnet (Coingecko error).
-    fn release(&self, user: &str) {
-        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
-        seen.remove(user);
-    }
 }
 
 pub struct AppState {
@@ -389,16 +383,12 @@ async fn run(
         return Err(ApiError::too_many("one desk run every 30 seconds"));
     }
 
-    let run = match s.agent.run(&req.address).await {
-        Ok(run) => run,
-        Err(e) => {
-            s.gate.release(&user.user_id);
-            tracing::warn!(error = %e, address = %req.address, "coingecko did not answer");
-            return Err(ApiError::bad_gateway(
-                "coingecko did not return evidence for this token",
-            ));
-        }
-    };
+    // Failures keep the window: a released slot would let a caller loop
+    // arbitrary 32-byte strings against Coingecko without bound.
+    let run = s.agent.run(&req.address).await.map_err(|e| {
+        tracing::warn!(error = %e, address = %req.address, "coingecko did not answer");
+        ApiError::bad_gateway("coingecko did not return evidence for this token")
+    })?;
 
     // Record first: a decision that is not on-chain is not a decision record.
     let nonce = chain::nonce_now();
@@ -461,7 +451,7 @@ async fn get_brief(
     let parsed =
         parse_date(&date).ok_or_else(|| ApiError::bad_request("date must be YYYY-MM-DD"))?;
     let date = parsed.format("%Y-%m-%d").to_string();
-    let decisions = s.store.decisions(&user.user_id, 100).await?;
+    let decisions = s.store.decisions_on(&user.user_id, &date, 100).await?;
     Ok(Json(
         json!({ "date": date, "markdown": brief::render(&decisions, &date) }),
     ))
@@ -556,15 +546,6 @@ mod tests {
         assert!(!gate.allow_at("did:privy:a", t + Duration::from_secs(1)));
         assert!(gate.allow_at("did:privy:b", t + Duration::from_secs(1)));
         assert!(gate.allow_at("did:privy:a", t + Duration::from_secs(31)));
-    }
-
-    #[test]
-    fn a_released_run_can_be_retried() {
-        let gate = RunGate::new(Duration::from_secs(30));
-        let t = Instant::now();
-        assert!(gate.allow_at("did:privy:a", t));
-        gate.release("did:privy:a");
-        assert!(gate.allow_at("did:privy:a", t));
     }
 
     #[test]

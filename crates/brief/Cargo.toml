@@ -6,5 +6,8 @@ license.workspace = true
 description = "Daily long-tail brief with citations."
 
 [dependencies]
-serde_json.workspace = true
 store = { path = "../store" }
+
+[dev-dependencies]
+serde_json.workspace = true
+

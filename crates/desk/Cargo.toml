@@ -10,5 +10,3 @@ anyhow.workspace = true
 cg = { path = "../cg" }
 evidence = { path = "../evidence" }
 policy = { path = "../policy" }
-serde.workspace = true
-serde_json.workspace = true

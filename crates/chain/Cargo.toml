@@ -15,4 +15,6 @@ tracing.workspace = true
 solana-client = "3"
 solana-commitment-config = "3"
 solana-sdk = "3"
+
+[dev-dependencies]
 tokio.workspace = true

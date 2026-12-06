@@ -8,4 +8,6 @@ description = "Deterministic risk policy: the agent cannot invent an action or a
 [dependencies]
 evidence = { path = "../evidence" }
 serde.workspace = true
+
+[dev-dependencies]
 serde_json.workspace = true

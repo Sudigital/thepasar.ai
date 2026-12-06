@@ -369,6 +369,22 @@ mod tests {
             .as_millis() as u64;
         let sig = chain.record(&decision(), nonce).await.unwrap();
         eprintln!("recorded decision {nonce}: {sig}");
-        assert!(sig.len() > 32);
+
+        // Read the account back: a landing transaction is not proof the record
+        // holds what the policy decided.
+        let (desk, _) = desk_address(&chain.program_id(), &chain.authority());
+        let (record, _) = record_address(&chain.program_id(), &desk, nonce);
+        let account = chain
+            .rpc
+            .get_account(&record)
+            .await
+            .expect("record account");
+        let data = account.data;
+        let discriminator = Sha256::digest(b"account:DecisionRecord");
+        assert_eq!(&data[..8], &discriminator[..8]);
+        assert_eq!(u64::from_le_bytes(data[40..48].try_into().unwrap()), nonce);
+        assert_eq!(data[48], ACTION_BUY);
+        assert_eq!(u64::from_le_bytes(data[49..57].try_into().unwrap()), 200);
+        assert_eq!(&data[57..89], &[0xaa; 32]);
     }
 }

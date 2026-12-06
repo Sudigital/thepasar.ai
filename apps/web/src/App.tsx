@@ -142,6 +142,7 @@ export default function App() {
   async function run() {
     setLoading(true);
     setError("");
+    setRunVerified(null);
     try {
       const token = await getAccessToken();
       if (!token) {
@@ -552,17 +553,21 @@ export default function App() {
                       )}
                     </TableCell>
                     <TableCell className="text-xs">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => void verify(d)}
-                      >
-                        {verification[d.id] === undefined
-                          ? "Check"
-                          : verification[d.id]
-                            ? "✓"
-                            : "✗"}
-                      </Button>
+                      {d.tx_signature === null ? (
+                        <span className="text-muted-foreground">legacy</span>
+                      ) : (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => void verify(d)}
+                        >
+                          {verification[d.id] === undefined
+                            ? "Check"
+                            : verification[d.id]
+                              ? "✓"
+                              : "✗"}
+                        </Button>
+                      )}
                     </TableCell>
                   </TableRow>
                 ))}
